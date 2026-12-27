@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bubble" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#77e7cf"/>
+      <stop offset="1" stop-color="#91aaff"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="36" fill="#0c1929"/>
+  <path d="M39 31h52a19 19 0 0 1 19 19v27a19 19 0 0 1-19 19H64l-23 16V96a19 19 0 0 1-19-19V50a19 19 0 0 1 17-19Z" fill="none" stroke="url(#bubble)" stroke-linecap="round" stroke-linejoin="round" stroke-width="8"/>
+  <path d="M49 55h40M49 73h28" fill="none" stroke="#f3f7fb" stroke-linecap="round" stroke-width="7"/>
+  <path d="m97 22 3.5 8.5L109 34l-8.5 3.5L97 46l-3.5-8.5L85 34l8.5-3.5Z" fill="#ffd27a"/>
+</svg>

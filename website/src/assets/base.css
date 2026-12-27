@@ -1,0 +1,172 @@
+/* Bubloo modification notice: changed from upstream Cordfriend AI; Bubloo changes (c) 2026 Siddharth Kushwaha. */
+:root {
+	color-scheme: dark;
+	font-family: Inter, "Segoe UI", "Helvetica Neue", sans-serif;
+	font-synthesis: none;
+	text-rendering: optimizeLegibility;
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+
+	--brand-bg: #07111f;
+	--brand-surface: #0c1929;
+	--brand-panel: #112238;
+	--brand-panel-raised: #172a40;
+	--brand-line: #22364b;
+	--brand-line-strong: #30475f;
+	--brand-accent: #77e7cf;
+	--brand-accent-soft: #b7f5e8;
+	--brand-highlight: #91aaff;
+	--brand-text: #f3f7fb;
+	--brand-muted: #9aacc0;
+	--brand-faint: #71849a;
+	--brand-danger: #ff9a9a;
+	--brand-success: #77e7cf;
+
+	--space-1: 0.25rem;
+	--space-2: 0.5rem;
+	--space-3: 0.75rem;
+	--space-4: 1rem;
+	--space-5: 1.25rem;
+	--space-6: 1.5rem;
+	--space-8: 2rem;
+	--space-10: 2.5rem;
+	--space-12: 3rem;
+	--radius-sm: 0.625rem;
+	--radius-md: 0.9rem;
+	--radius-lg: 1.25rem;
+	--radius-xl: 1.75rem;
+	--radius-pill: 999px;
+	--shadow-panel: 0 24px 70px rgb(0 0 0 / 24%);
+	--shadow-floating: 0 16px 42px rgb(0 0 0 / 30%);
+	--ease-standard: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+	--md-ref-typeface-brand: Inter;
+	--md-ref-typeface-plain: Inter;
+	--md-sys-color-primary: #77e7cf;
+	--md-sys-color-surface-tint: #77e7cf;
+	--md-sys-color-on-primary: #08251e;
+	--md-sys-color-primary-container: #163d39;
+	--md-sys-color-on-primary-container: #c6fff1;
+	--md-sys-color-secondary: #b9c8ff;
+	--md-sys-color-on-secondary: #202a53;
+	--md-sys-color-secondary-container: #303d68;
+	--md-sys-color-on-secondary-container: #dce3ff;
+	--md-sys-color-tertiary: #ffd27a;
+	--md-sys-color-on-tertiary: #382600;
+	--md-sys-color-tertiary-container: #59420f;
+	--md-sys-color-on-tertiary-container: #ffe6b5;
+	--md-sys-color-error: #ff9a9a;
+	--md-sys-color-on-error: #3a0808;
+	--md-sys-color-error-container: #541d25;
+	--md-sys-color-on-error-container: #ffdada;
+	--md-sys-color-background: #07111f;
+	--md-sys-color-on-background: #f3f7fb;
+	--md-sys-color-surface: #0c1929;
+	--md-sys-color-on-surface: #f3f7fb;
+	--md-sys-color-surface-variant: #1b2b40;
+	--md-sys-color-on-surface-variant: #bdc9d8;
+	--md-sys-color-outline: #8d9db0;
+	--md-sys-color-outline-variant: #30445a;
+	--md-sys-color-shadow: #000000;
+	--md-sys-color-scrim: #000000;
+	--md-sys-color-inverse-surface: #e6edf5;
+	--md-sys-color-inverse-on-surface: #1a2636;
+	--md-sys-color-inverse-primary: #176b5b;
+	--md-sys-color-surface-dim: #07111f;
+	--md-sys-color-surface-bright: #24374d;
+	--md-sys-color-surface-container-lowest: #081320;
+	--md-sys-color-surface-container-low: #0c1929;
+	--md-sys-color-surface-container: #112238;
+	--md-sys-color-surface-container-high: #172a40;
+	--md-sys-color-surface-container-highest: #20364e;
+	--discord-blurple: #5865f2;
+	--discord-light-blurple: #e0e3ff;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+html {
+	min-width: 320px;
+	min-height: 100%;
+	background: var(--brand-bg);
+	scroll-behavior: smooth;
+}
+
+body {
+	min-width: 320px;
+	min-height: 100vh;
+	margin: 0;
+	background:
+		radial-gradient(ellipse at 12% -12%, rgb(47 94 109 / 13%), transparent 36rem),
+		var(--brand-bg);
+	color: var(--brand-text);
+	font-size: 15px;
+	line-height: 1.5;
+}
+
+button,
+input,
+textarea {
+	font: inherit;
+}
+
+button {
+	color: inherit;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible {
+	outline: 2px solid var(--brand-accent);
+	outline-offset: 3px;
+}
+
+::selection {
+	background: rgb(119 231 207 / 28%);
+	color: var(--brand-text);
+}
+
+::-webkit-scrollbar {
+	width: 10px;
+}
+
+::-webkit-scrollbar-track {
+	background: var(--brand-bg);
+}
+
+::-webkit-scrollbar-thumb {
+	border: 3px solid var(--brand-bg);
+	border-radius: var(--radius-pill);
+	background: var(--brand-line-strong);
+}
+
+md-icon {
+	font-family: "Material Symbols Outlined";
+	font-weight: normal;
+	font-style: normal;
+	font-size: 22px;
+	line-height: 1;
+	letter-spacing: normal;
+	text-transform: none;
+	display: inline-block;
+	white-space: nowrap;
+	word-wrap: normal;
+	direction: ltr;
+	font-feature-settings: "liga";
+	-webkit-font-feature-settings: "liga";
+	-webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		scroll-behavior: auto !important;
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}
