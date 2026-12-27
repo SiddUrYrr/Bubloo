@@ -9,11 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"os"
-	"strconv"
-	"strings"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/openai/openai-go"
@@ -71,7 +68,7 @@ func (r *OllamaRequest) GenerateFromText(s *discordgo.Session, m *discordgo.Mess
 
 	persona, err := repository.FetchBotPersona(m.GuildID)
 	if err != nil {
-		log.Printf("Error: %v", err)
+		log.Printf("Could not load bot persona (%T)", err)
 	} else {
 		history = append(history, openai.SystemMessage(persona))
 	}
@@ -82,8 +79,6 @@ func (r *OllamaRequest) GenerateFromText(s *discordgo.Session, m *discordgo.Mess
 	}
 
 	history = append(history, openai.UserMessage(message))
-
-	toolsCalled := []string{}
 
 	for {
 		params := openai.ChatCompletionNewParams{
@@ -108,17 +103,17 @@ func (r *OllamaRequest) GenerateFromText(s *discordgo.Session, m *discordgo.Mess
 
 			if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
 				content := chunk.Choices[0].Delta.Content
-				fmt.Print(content)
 				finalResp += content
 			}
 		}
 
 		if err := stream.Err(); err != nil {
-			return fmt.Errorf("error during generation: %v\n", err)
+			log.Printf("AI completion stream failed (%T)", err)
+			return errors.New("AI generation failed.")
 		}
 
 		if len(acc.Choices) == 0 {
-			return fmt.Errorf("error during generation: no choices returned\n")
+			return errors.New("AI provider returned no response.")
 		}
 
 		toolCalls := acc.Choices[0].Message.ToolCalls
@@ -160,18 +155,18 @@ func (r *OllamaRequest) GenerateFromText(s *discordgo.Session, m *discordgo.Mess
 					if errors.Is(err, mongodb.ErrOptionalAPIKeyNotConfigured) {
 						message := "Weather lookups are not configured for this server. Ask a server administrator to add an OpenWeatherMap API key in Bubloo bot settings."
 						if _, sendErr := s.ChannelMessageSendReply(m.ChannelID, message, m.Reference()); sendErr != nil {
-							return fmt.Errorf("send weather configuration message: %w", sendErr)
+							return errors.New("Could not send the weather configuration notice.")
 						}
 						return nil
 					}
-					fmt.Println("Error while fetching weather API key:", err)
+					log.Printf("Weather configuration lookup failed (%T)", err)
 					result = "There was an error while fetching the weather. Please check whether your API key is valid and your rate limits."
 					break
 				}
 
 				weather, err := tools.GetWeather(apiKey, weatherArgs.Locations)
 				if err != nil {
-					fmt.Println("Error while fetching weather:", err)
+					log.Printf("Weather provider request failed (%T)", err)
 					result = "There was an error while fetching the weather. Please check whether your API key is valid and your rate limits."
 					break
 				}
@@ -190,18 +185,18 @@ func (r *OllamaRequest) GenerateFromText(s *discordgo.Session, m *discordgo.Mess
 					if errors.Is(err, mongodb.ErrOptionalAPIKeyNotConfigured) {
 						message := "Web search is not configured for this server. Ask a server administrator to add a Vyntr Search API key in Bubloo bot settings."
 						if _, sendErr := s.ChannelMessageSendReply(m.ChannelID, message, m.Reference()); sendErr != nil {
-							return fmt.Errorf("send web-search configuration message: %w", sendErr)
+							return errors.New("Could not send the web-search configuration notice.")
 						}
 						return nil
 					}
-					fmt.Println("Error while fetching Vyntr API key:", err)
+					log.Printf("Web-search configuration lookup failed (%T)", err)
 					result = "An error occurred while searching the web."
 					break
 				}
 
 				searchResult, err := tools.VyntrSearch(apiKey, vyntrSearchArgs.SearchQuery)
 				if err != nil {
-					fmt.Println("Error while searching the web:", err)
+					log.Printf("Web-search provider request failed (%T)", err)
 					result = "An error occurred while searching the web."
 					break
 				}
@@ -214,15 +209,6 @@ func (r *OllamaRequest) GenerateFromText(s *discordgo.Session, m *discordgo.Mess
 
 			history = append(history, openai.ToolMessage(result, toolCall.ID))
 
-			toolsCalled = append(toolsCalled, toolCall.Function.Name)
-
-			var builder strings.Builder
-
-			for i, tool := range toolsCalled {
-				fmt.Fprintf(&builder, "%s. %s", strconv.Itoa(i+1), tool)
-			}
-
-			fmt.Println(history)
 		}
 	}
 }
@@ -253,7 +239,7 @@ func (r *OllamaRequest) GenerateFromCommand(s *discordgo.Session, i *discordgo.I
 
 	persona, err := repository.FetchBotPersona(i.GuildID)
 	if err != nil {
-		log.Printf("Error: %v", err)
+		log.Printf("Could not load bot persona (%T)", err)
 	} else {
 		history = append(history, openai.SystemMessage(persona))
 	}
@@ -264,8 +250,6 @@ func (r *OllamaRequest) GenerateFromCommand(s *discordgo.Session, i *discordgo.I
 	}
 
 	history = append(history, openai.UserMessage(message))
-
-	toolsCalled := []string{}
 
 	for {
 		params := openai.ChatCompletionNewParams{
@@ -290,17 +274,17 @@ func (r *OllamaRequest) GenerateFromCommand(s *discordgo.Session, i *discordgo.I
 
 			if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
 				content := chunk.Choices[0].Delta.Content
-				fmt.Print(content)
 				finalResp += content
 			}
 		}
 
 		if err := stream.Err(); err != nil {
-			return fmt.Errorf("error during generation: %v\n", err)
+			log.Printf("AI completion stream failed (%T)", err)
+			return errors.New("AI generation failed.")
 		}
 
 		if len(acc.Choices) == 0 {
-			return fmt.Errorf("error during generation: no choices returned\n")
+			return errors.New("AI provider returned no response.")
 		}
 
 		toolCalls := acc.Choices[0].Message.ToolCalls
@@ -346,18 +330,18 @@ func (r *OllamaRequest) GenerateFromCommand(s *discordgo.Session, i *discordgo.I
 						if _, responseErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
 							Content: &message,
 						}); responseErr != nil {
-							return fmt.Errorf("send weather configuration message: %w", responseErr)
+							return errors.New("Could not send the weather configuration notice.")
 						}
 						return nil
 					}
-					fmt.Println("Error while fetching weather API key:", err)
+					log.Printf("Weather configuration lookup failed (%T)", err)
 					result = "There was an error while fetching the weather. Please check whether your API key is valid and your rate limits."
 					break
 				}
 
 				weather, err := tools.GetWeather(apiKey, weatherArgs.Locations)
 				if err != nil {
-					fmt.Println("Error while fetching weather:", err)
+					log.Printf("Weather provider request failed (%T)", err)
 					result = "There was an error while fetching the weather. Please check whether your API key is valid and your rate limits."
 					break
 				}
@@ -378,18 +362,18 @@ func (r *OllamaRequest) GenerateFromCommand(s *discordgo.Session, i *discordgo.I
 						if _, responseErr := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
 							Content: &message,
 						}); responseErr != nil {
-							return fmt.Errorf("send web-search configuration message: %w", responseErr)
+							return errors.New("Could not send the web-search configuration notice.")
 						}
 						return nil
 					}
-					fmt.Println("Error while fetching Vyntr API key:", err)
+					log.Printf("Web-search configuration lookup failed (%T)", err)
 					result = "An error occurred while searching the web."
 					break
 				}
 
 				searchResult, err := tools.VyntrSearch(apiKey, vyntrSearchArgs.SearchQuery)
 				if err != nil {
-					fmt.Println("Error while searching the web:", err)
+					log.Printf("Web-search provider request failed (%T)", err)
 					result = "An error occurred while searching the web."
 					break
 				}
@@ -402,15 +386,6 @@ func (r *OllamaRequest) GenerateFromCommand(s *discordgo.Session, i *discordgo.I
 
 			history = append(history, openai.ToolMessage(result, toolCall.ID))
 
-			toolsCalled = append(toolsCalled, toolCall.Function.Name)
-
-			var builder strings.Builder
-
-			for i, tool := range toolsCalled {
-				fmt.Fprintf(&builder, "%s. %s", strconv.Itoa(i+1), tool)
-			}
-
-			fmt.Println(history)
 		}
 	}
 }

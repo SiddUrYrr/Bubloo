@@ -1,8 +1,8 @@
-function sendErrorResponse(res, statusCode, message, errors = null) {
+function sendErrorResponse(res, statusCode, message) {
     return res.status(statusCode).json({
         status: 'error',
         message: message,
-        errors: errors 
+        errors: null
     });
 }
 

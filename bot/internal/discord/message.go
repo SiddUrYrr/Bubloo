@@ -13,13 +13,13 @@ import (
 )
 
 type MessageParams struct {
-	Db *mongo.Database
+	Db     *mongo.Database
 	Client *ollama.OllamaRequest
 }
 
 func MessageHandler(db *mongo.Database, ollamaApiClient *ollama.OllamaRequest) (*MessageParams, error) {
 	return &MessageParams{
-		Db: db,
+		Db:     db,
 		Client: ollamaApiClient,
 	}, nil
 }
@@ -47,7 +47,7 @@ func (r *MessageParams) HandleMessageCreate(s *discordgo.Session, m *discordgo.M
 
 		err := s.ChannelTyping(m.ChannelID)
 		if err != nil {
-			fmt.Println("Failed to add typing indicator:", err)
+			log.Printf("Failed to add typing indicator (%T)", err)
 			s.ChannelMessageSend(m.ChannelID, strings.TruncateString("Failed to respond.", 2000))
 			return
 		}
@@ -56,8 +56,8 @@ func (r *MessageParams) HandleMessageCreate(s *discordgo.Session, m *discordgo.M
 
 		genErr := r.Client.GenerateFromText(s, m, *botRepository)
 		if genErr != nil {
-			log.Printf("Error while generating: %v", err)
-			s.ChannelMessageSend(m.ChannelID, genErr.Error())
+			log.Printf("AI response generation failed (%T)", genErr)
+			s.ChannelMessageSend(m.ChannelID, "I couldn't generate a reply right now. Please try again.")
 		}
 	}
 }

@@ -1,6 +1,6 @@
 const { ObjectId } = require('mongodb');
 
-async function deleteBot(botsCollection, usersCollection, botImagesBucket, botId, userId, imageId, removeFromUser = true) {
+async function deleteBot(botsCollection, usersCollection, botImagesBucket, botId, userId, removeFromUser = true) {
     // Validate all IDs upfront
     if (!ObjectId.isValid(botId)) {
         throw new Error('Invalid bot ID format.');
@@ -10,13 +10,23 @@ async function deleteBot(botsCollection, usersCollection, botImagesBucket, botId
         throw new Error('Invalid user ID format.');
     }
 
-    if (!ObjectId.isValid(imageId)) {
+    const botObjectId = new ObjectId(botId);
+    const userObjectId = new ObjectId(userId);
+
+    const [bot, owner] = await Promise.all([
+        botsCollection.findOne({ '_id': botObjectId }),
+        usersCollection.findOne({ '_id': userObjectId, 'bots': botObjectId })
+    ]);
+
+    if (!bot || !owner) {
+        throw new Error('Bot not found.');
+    }
+
+    if (!ObjectId.isValid(bot.image_id)) {
         throw new Error('Invalid bot image ID format.');
     }
 
-    const botObjectId = new ObjectId(botId);
-    const botImageId = new ObjectId(imageId);
-    const userObjectId = new ObjectId(userId);
+    const botImageId = new ObjectId(bot.image_id);
 
     // Delete from bots collection
     const deleteResult = await botsCollection.deleteOne({ '_id': botObjectId });
@@ -27,7 +37,7 @@ async function deleteBot(botsCollection, usersCollection, botImagesBucket, botId
     // Remove from user's bots array
     if (removeFromUser === true) {
         const updateResult = await usersCollection.updateOne(
-            { '_id': userObjectId },
+            { '_id': userObjectId, 'bots': botObjectId },
             { $pull: { 'bots': botObjectId } }
         );
 

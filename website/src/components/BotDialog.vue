@@ -348,7 +348,7 @@
 								<button class="ui-button ui-button-secondary upload-button" type="button" @click="botProfilePicker?.click()">
 									<md-icon>upload</md-icon>{{ pendingImageFile || botForm.image_filename ? 'Change image' : 'Choose image' }}
 								</button>
-								<input ref="botProfilePicker" class="visually-hidden-file" type="file" name="bot-profile-picture" accept="image/*" @change="handleImageUpload" />
+								<input ref="botProfilePicker" class="visually-hidden-file" type="file" name="bot-profile-picture" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" @change="handleImageUpload" />
 							</div>
 						</div>
 
@@ -378,7 +378,7 @@
 							</div>
 						</div>
 
-						<div class="discord-tip"><span><md-icon>info</md-icon></span><p>These are Discord IDs, not usernames or invite links. They are used to associate this bot configuration with your server.</p></div>
+						<div class="discord-tip"><span><md-icon>info</md-icon></span><p>These are Discord IDs, not usernames or invite links. They associate this configuration with your server.<span v-if="!isEditingBot"> Before creating, sign in with Discord and grant guild access so Bubloo can verify that you have Administrator or Manage Server permission.</span></p></div>
 					</section>
 
 					<section v-else-if="currentStep === 2" class="wizard-step">

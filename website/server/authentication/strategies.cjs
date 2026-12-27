@@ -3,6 +3,8 @@ const DiscordStrategy = require('passport-discord').Strategy;
 const jwt = require('jsonwebtoken');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '../../.env') });
+const { getVerifiedDiscordEmail, getVerifiedGoogleEmail } = require('./verifiedOAuthEmail.cjs');
+const { verifyGoogleIdToken } = require('./googleIdToken.cjs');
 
 const googleCallbackURL = process.env.GOOGLE_CALLBACK_URL;
 
@@ -12,7 +14,7 @@ function createGoogleStrategy(usersCollection, credsCollection) {
         clientSecret: process.env.GOOGLE_CLIENT_SECRET,
         callbackURL: googleCallbackURL,
         scope: ['profile', 'email']
-    }, async function verify(issuer, profile, cb) {
+    }, async function verify(issuer, profile, context, idToken, cb) {
         try {
             const credential = await credsCollection.findOne({
                 provider: issuer,
@@ -20,12 +22,11 @@ function createGoogleStrategy(usersCollection, credsCollection) {
             });
 
             if (!credential) {
-                if (!profile.emails?.[0]?.value) {
-                    console.error('Error while fetching email.');
-                    return cb(new Error('Error while fetching email from Google.'));
+                const verifiedClaims = await verifyGoogleIdToken(idToken, process.env.GOOGLE_CLIENT_ID);
+                const userEmail = getVerifiedGoogleEmail(profile, verifiedClaims);
+                if (!userEmail) {
+                    return cb(new Error('Google account email must be verified.'));
                 }
-
-                const userEmail = profile.emails[0].value;
 
                 const userExists = await usersCollection.findOne({ email: userEmail });
 
@@ -108,7 +109,7 @@ function createGoogleStrategy(usersCollection, credsCollection) {
 
             return cb(null, { token });
         } catch (error) {
-            console.error('Error while fetching Google OAuth:', error);
+            console.error('Google OAuth processing failed (%s).', error?.name || 'UnknownError');
             return cb(error);
         }
     });
@@ -121,7 +122,7 @@ function createDiscordStrategy(usersCollection, credsCollection) {
         clientID: process.env.DISCORD_CLIENT_ID,
         clientSecret: process.env.DISCORD_CLIENT_SECRET,
         callbackURL: discordCallbackURL,
-        scope: ['identify', 'email']
+        scope: ['identify', 'email', 'guilds']
     }, async function(accessToken, refreshToken, profile, cb) {
         try {
             const credential = await credsCollection.findOne({
@@ -130,11 +131,10 @@ function createDiscordStrategy(usersCollection, credsCollection) {
             });
 
             if (!credential) {
-                if (!profile.email) {
-                    return cb(new Error('No email was provided.'));
+                const userEmail = getVerifiedDiscordEmail(profile);
+                if (!userEmail) {
+                    return cb(new Error('Discord account must have a verified email.'));
                 }
-
-                const userEmail = profile.email;
 
                 const userExists = await usersCollection.findOne({ email: userEmail });
 
@@ -193,7 +193,14 @@ function createDiscordStrategy(usersCollection, credsCollection) {
 
                 const token = jwt.sign(payload, jwtSecretKey, { expiresIn: tokenExpiry });
 
-                return cb(null, { token });
+                return cb(null, {
+                    token,
+                    accountId: userId.toString(),
+                    discordUserId: profile.id,
+                    discordGuilds: Array.isArray(profile.guilds)
+                        ? profile.guilds.map(({ id, permissions }) => ({ id, permissions }))
+                        : null
+                });
             }
 
             const fetchedUser = await usersCollection.findOne({ _id: credential.userId });
@@ -215,9 +222,16 @@ function createDiscordStrategy(usersCollection, credsCollection) {
 
             const token = jwt.sign(payload, jwtSecretKey, { expiresIn: tokenExpiry });
 
-            return cb(null, { token });
+            return cb(null, {
+                token,
+                accountId: fetchedUser._id.toString(),
+                discordUserId: profile.id,
+                discordGuilds: Array.isArray(profile.guilds)
+                    ? profile.guilds.map(({ id, permissions }) => ({ id, permissions }))
+                    : null
+            });
         } catch (error) {
-            console.error('Error while fetching Discord OAuth:', error);
+            console.error('Discord OAuth processing failed (%s).', error?.name || 'UnknownError');
             return cb(error);
         }
     });

@@ -103,7 +103,9 @@ Use the existing `.env.example` files as templates. The values below are names a
 | `PING_SECRET` | Shared with the bot when uptime reporting is used |
 | `NODE_ENV` | Set to `development` locally |
 
-Both OAuth strategies are initialized by the API, so configure both sets of OAuth values even if you primarily use password sign-in. Register callback URLs with the respective OAuth providers. `VITE_DISCORD_CLIENT_ID` must refer to the Discord application used by the bot.
+Both OAuth strategies are initialized by the API, so configure both sets of OAuth values even if you primarily use password sign-in. Register callback URLs with the respective OAuth providers. `VITE_DISCORD_CLIENT_ID` must refer to the Discord application used by the bot. OAuth account linking requires the identity provider to mark the email address as verified.
+
+Creating a bot requires Discord OAuth with the `guilds` scope. The Discord account must be linked to the signed-in Bubloo account, and the selected Discord user must have Administrator or Manage Server permission in the target server. A server-side snapshot of the Discord guild permissions is retained for up to 10 minutes; if it expires, sign in with Discord again before creating a bot.
 
 ### `bot/.env`
 

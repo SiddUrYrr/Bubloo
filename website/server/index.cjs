@@ -5,6 +5,7 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const { MongoClient, ObjectId, GridFSBucket } = require('mongodb');
 const { Readable } = require('stream');
+const { pipeline } = require('node:stream/promises');
 const multer = require('multer');
 const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
@@ -12,7 +13,7 @@ const session = require('express-session');
 const passport = require('passport');
 
 // Import utilities
-const { checkFileType } = require('./utilities/filetype.cjs');
+const { ImageUploadError, MAX_IMAGE_BYTES, normalizeImageUpload } = require('./utilities/imageUpload.cjs');
 const { sendErrorResponse } = require('./utilities/errorHelpers.cjs');
 const {
 	encryptOptionalApiKeys,
@@ -20,6 +21,10 @@ const {
 	decryptOptionalApiKey
 } = require('./utilities/apiEncryption.cjs');
 const { deleteBot } = require('./utilities/botUtilities.cjs');
+const {
+	hasGuildAdminPermission,
+	isDiscordAuthorizationValid
+} = require('./utilities/discordGuildAuthorization.cjs');
 
 // Import middleware
 const { validateUser } = require('./middleware/validateUser.cjs');
@@ -45,7 +50,12 @@ app.use(session({
     secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: true,
-    cookie: { secure: process.env.NODE_ENV === 'production' }
+    cookie: {
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+        httpOnly: true,
+        maxAge: 15 * 60 * 1000
+    }
 }));
 app.use(passport.initialize());
 
@@ -69,10 +79,31 @@ const storage = multer.memoryStorage();
 const upload = multer({
 	storage: storage,
 	limits: {
-		fileSize: 5 * 1024 * 1024 // 5 MB file size limit
-	},
-	fileFilter: checkFileType
+		fileSize: MAX_IMAGE_BYTES,
+		files: 1,
+		fields: 0,
+		parts: 1
+	}
 });
+
+function handleImageUpload(req, res, next) {
+	upload.single('bot-profile-picture')(req, res, (error) => {
+		if (!error) {
+			return next();
+		}
+
+		if (error instanceof multer.MulterError) {
+			const isFileTooLarge = error.code === 'LIMIT_FILE_SIZE';
+			return sendErrorResponse(
+				res,
+				isFileTooLarge ? 413 : 400,
+				isFileTooLarge ? 'The image must be 5 MB or smaller.' : 'Invalid image upload.'
+			);
+		}
+
+		return next(error);
+	});
+}
 
 let database;
 
@@ -262,6 +293,9 @@ connectToMongodb().then(() => {
 
 	app.post('/api/logout/', async (req, res) => {
 		const token = req.cookies.auth_token;
+		if (req.session) {
+			delete req.session.discordAuthorization;
+		}
 		
 		if (token) {
 			try {
@@ -333,7 +367,6 @@ connectToMongodb().then(() => {
 		try {
 			const userId = new ObjectId(req.user.id);
 
-			console.log('Request body:', req.body);
 			const userData = req.body;
 			const originalUserData = await usersCollection.findOne({ '_id': userId });
 
@@ -435,14 +468,12 @@ connectToMongodb().then(() => {
 						}
 
 						const botId = botToDelete._id;
-						const imageId = botToDelete.image_id;
-
-						if (!botId || !imageId) {
-							console.warn('Bot or image ID not available for bot:', botToDelete);
+						if (!botId) {
+							console.warn('Bot ID not available for bot:', botToDelete);
 							continue;
 						}
 
-						await deleteBot(botsCollection, usersCollection, botImagesBucket, botId, userId, imageId, false);
+						await deleteBot(botsCollection, usersCollection, botImagesBucket, botId, userId, false);
 						console.log(`Successfully deleted bot ${i + 1}`);
 					} catch (error) {
 						console.error(`Error deleting bot ${i + 1}:`, error);
@@ -496,7 +527,7 @@ connectToMongodb().then(() => {
 		}
 	);
 
-	app.get('/api/oauth2/discord/', passport.authenticate('discord', { scope: ['identify', 'email'] }));
+	app.get('/api/oauth2/discord/', passport.authenticate('discord', { scope: ['identify', 'email', 'guilds'] }));
 
 	app.get('/api/oauth2/callback/discord/',
 		passport.authenticate('discord', {
@@ -504,16 +535,28 @@ connectToMongodb().then(() => {
 			session: false
 		}), (req, res) => {
 			const token = req.user.token;
-
+			req.session.discordAuthorization = {
+				accountId: req.user.accountId,
+				discordUserId: req.user.discordUserId,
+				guilds: req.user.discordGuilds,
+				expiresAt: Date.now() + 10 * 60 * 1000
+			};
 			const DURATION_DAYS = 7;
 			const cookieAgeMs = DURATION_DAYS * 24 * 60 * 60 * 1000; 
 
-			res.status(200).cookie('auth_token', token, {
-				httpOnly: true,
-				secure: process.env.NODE_ENV === 'production',
-				sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
-				maxAge: cookieAgeMs
-			}).redirect(`${process.env.CLIENT_URL}/dashboard`);
+			req.session.save((error) => {
+				if (error) {
+					console.error('Failed to save Discord authorization session.');
+					return sendErrorResponse(res, 500, 'Could not complete Discord sign-in.');
+				}
+
+				res.status(200).cookie('auth_token', token, {
+					httpOnly: true,
+					secure: process.env.NODE_ENV === 'production',
+					sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax',
+					maxAge: cookieAgeMs
+				}).redirect(`${process.env.CLIENT_URL}/dashboard`);
+			});
 		}
 	);
 
@@ -529,6 +572,38 @@ connectToMongodb().then(() => {
 		const botData = req.body;
 		if (!botData) {
 			return sendErrorResponse(res, 400, 'No bot data provided.');
+		}
+
+		if (!ObjectId.isValid(req.user.id)) {
+			return sendErrorResponse(res, 400, 'Invalid user ID format.');
+		}
+
+		const discordAuthorization = req.session?.discordAuthorization;
+		if (!isDiscordAuthorizationValid(discordAuthorization, req.user.id, botData.user_id)) {
+			return sendErrorResponse(res, 403, 'Sign in with Discord again to verify your server permissions.');
+		}
+
+		if (!credsCollection) {
+			return sendErrorResponse(res, 503, 'Discord account verification is unavailable.');
+		}
+
+		try {
+			const linkedDiscordCredential = await credsCollection.findOne({
+				userId: new ObjectId(req.user.id),
+				provider: 'discord',
+				subject: botData.user_id
+			});
+			if (!linkedDiscordCredential) {
+				return sendErrorResponse(res, 403, 'The Discord account must be linked to your Bubloo account.');
+			}
+		} catch (error) {
+			console.error('Failed to verify the linked Discord account.');
+			return sendErrorResponse(res, 503, 'Discord account verification is unavailable.');
+		}
+
+		const hasPermission = hasGuildAdminPermission(discordAuthorization.guilds, botData.server_id);
+		if (!hasPermission) {
+			return sendErrorResponse(res, 403, 'You must have Administrator or Manage Server permission in this Discord server.');
 		}
 
 		if (await botsCollection.findOne({ 'server_id': botData.server_id })) {
@@ -562,7 +637,7 @@ connectToMongodb().then(() => {
 		try {
 			const result = await usersCollection.updateOne(
 				{ _id: userId },
-				{ $push: { 'bots': insertedBotId } }
+				{ $addToSet: { 'bots': insertedBotId } }
 			);
 
 			console.log('Successfully appended bot to user bots');
@@ -654,15 +729,30 @@ connectToMongodb().then(() => {
 		if (!botsCollection) {
 			return sendErrorResponse(res, 503, 'The bots collection is unavailable.');
 		}
+		if (!usersCollection) {
+			return sendErrorResponse(res, 503, 'The users collection is unavailable.');
+		}
 
 		const botId = req.params.id;
 
 		if (!ObjectId.isValid(botId)) {
-				return sendErrorResponse(res, 400, 'Invalid bot ID format.');
+			return sendErrorResponse(res, 400, 'Invalid bot ID format.');
 		}
 
 		try {
-			const fetchedBot = await botsCollection.findOne({ id: botId });
+			const botObjectId = new ObjectId(botId);
+			const owner = await usersCollection.findOne({
+				_id: new ObjectId(req.user.id),
+				bots: botObjectId
+			});
+			if (!owner) {
+				return sendErrorResponse(res, 404, 'Bot not found.');
+			}
+
+			const fetchedBot = await botsCollection.findOne({ _id: botObjectId });
+			if (!fetchedBot) {
+				return sendErrorResponse(res, 404, 'Bot not found.');
+			}
 
 			// Decrypt the API key
 			fetchedBot.google_ai_api = decryptOptionalApiKey(fetchedBot.google_ai_api);
@@ -672,10 +762,6 @@ connectToMongodb().then(() => {
 
 			// Decrypt the Vyntr API key
 			fetchedBot.vyntr_api = decryptOptionalApiKey(fetchedBot.vyntr_api);
-
-			if (!fetchedBot) {
-				return sendErrorResponse(res, 404, `Bot with ID ${botId} not found.`);
-			}
 
 			res.status(200).json({
 				'bot': fetchedBot
@@ -689,6 +775,9 @@ connectToMongodb().then(() => {
 	app.put('/api/bot/edit/:id', authenticateToken(usersCollection), validateBotInput, async (req, res) => {
 		if (!botsCollection) {
 			return sendErrorResponse(res, 503, 'The bots collection is unavailable.');
+		}
+		if (!usersCollection) {
+			return sendErrorResponse(res, 503, 'The users collection is unavailable.');
 		}
 
 		const botData = req.body;
@@ -716,22 +805,58 @@ connectToMongodb().then(() => {
 			return sendErrorResponse(res, 400, 'Invalid old image ID format.');
 		}
 
-		const botId = botData._id;
+		if (botData._id && !ObjectId.isValid(botData._id)) {
+			return sendErrorResponse(res, 400, 'Invalid bot ID format.');
+		}
 
-		if (botId && ObjectId.isValid(botId)) {
-			const objectId = new ObjectId(botId);
-			
+		if (!ObjectId.isValid(req.user.id)) {
+			return sendErrorResponse(res, 400, 'Invalid user ID format.');
+		}
+
+		const botId = new ObjectId(req.params.id);
+
+		try {
+			if (botData._id && !new ObjectId(botData._id).equals(botId)) {
+				return sendErrorResponse(res, 400, 'Bot ID does not match the requested bot.');
+			}
+
+			const owner = await usersCollection.findOne({
+				_id: new ObjectId(req.user.id),
+				bots: botId
+			});
+			if (!owner) {
+				return sendErrorResponse(res, 404, 'Bot not found.');
+			}
+
+			const existingBot = await botsCollection.findOne({ _id: botId });
+			if (!existingBot) {
+				return sendErrorResponse(res, 404, 'Bot not found.');
+			}
+			if (!ObjectId.isValid(existingBot.image_id) || !new ObjectId(existingBot.image_id).equals(new ObjectId(req.body.old_image_id))) {
+				return sendErrorResponse(res, 400, 'Invalid old image ID for this bot.');
+			}
+
+			const guildAssociationChanged =
+				botData.server_id !== existingBot.server_id ||
+				botData.user_id !== existingBot.user_id;
+			if (guildAssociationChanged) {
+				const discordAuthorization = req.session?.discordAuthorization;
+				if (!isDiscordAuthorizationValid(discordAuthorization, req.user.id, botData.user_id)) {
+					return sendErrorResponse(res, 403, 'Sign in with Discord again to change this server association.');
+				}
+				if (!hasGuildAdminPermission(discordAuthorization.guilds, botData.server_id)) {
+					return sendErrorResponse(res, 403, 'You must have Administrator or Manage Server permission in this Discord server.');
+				}
+			}
+
 			const duplicateBot = await botsCollection.findOne({
 				'server_id': botData.server_id,
-				'_id': { $ne: objectId } 
+				'_id': { $ne: botId }
 			});
-
 			if (duplicateBot) {
 				return sendErrorResponse(res, 409, 'Bot already exists in server.');
 			}
-		}
 
-		try {
 			// Delete the _id from being set
 			delete botData._id;
 
@@ -741,7 +866,7 @@ connectToMongodb().then(() => {
 			}
 
 			const result = await botsCollection.updateOne(
-				{ _id: new ObjectId(req.params.id) },
+				{ _id: botId },
 				update
 			);
 
@@ -775,8 +900,11 @@ connectToMongodb().then(() => {
 		}
 
 		const botData = req.body;
+		if (!botData || !ObjectId.isValid(botData._id)) {
+			return sendErrorResponse(res, 400, 'Invalid bot ID format.');
+		}
 		try {
-			const result = await deleteBot(botsCollection, usersCollection, botImagesBucket, botData._id, req.user.id, botData.image_id);
+			const result = await deleteBot(botsCollection, usersCollection, botImagesBucket, botData._id, req.user.id);
 			res.status(200).json({
 				'message': 'Bot deleted successfully.',
 				'result': result
@@ -800,17 +928,35 @@ connectToMongodb().then(() => {
 		if (!botsCollection) {
 			return sendErrorResponse(res, 503, 'The bots collection is unavailable.');
 		}
+		if (!usersCollection) {
+			return sendErrorResponse(res, 503, 'The users collection is unavailable.');
+		}
 
 		const botData = req.body;
-		if (!ObjectId.isValid(botData._id)) {
+		if (!botData || !ObjectId.isValid(botData._id)) {
 			return sendErrorResponse(res, 400, 'Invalid bot ID format.');
+		}
+		if (!ObjectId.isValid(req.user.id)) {
+			return sendErrorResponse(res, 400, 'Invalid user ID format.');
 		}
 
 		try {
+			const botId = new ObjectId(botData._id);
+			const owner = await usersCollection.findOne({
+				_id: new ObjectId(req.user.id),
+				bots: botId
+			});
+			if (!owner) {
+				return sendErrorResponse(res, 404, 'Bot not found.');
+			}
+
 			const result = await botsCollection.updateOne(
-				{ '_id': new ObjectId(botData._id) },
+				{ '_id': botId },
 				{ $set: { 'conversations': [] } }
 			);
+			if (result.matchedCount === 0) {
+				return sendErrorResponse(res, 404, 'Bot not found.');
+			}
 
 			res.status(200).json({
 				'message': 'Bot conversations deleted successfully.',
@@ -830,42 +976,36 @@ connectToMongodb().then(() => {
 		}
 	});
 
-	app.post('/api/bot/image-upload/', authenticateToken(usersCollection), upload.single('bot-profile-picture'), (req, res) => {
+	app.post('/api/bot/image-upload/', authenticateToken(usersCollection), handleImageUpload, async (req, res, next) => {
 		if (!req.file) {
 			return sendErrorResponse(res, 400, 'Please upload an image.');
 		}
 
-		const readablePhotoStream = new Readable();
-		const fileBuffer = req.file.buffer; 
-		
-		// Complete the Readable Stream
-		readablePhotoStream.push(fileBuffer); 
-		readablePhotoStream.push(null); 
+		let image;
+		try {
+			image = await normalizeImageUpload(req.file);
+		} catch (error) {
+			if (error instanceof ImageUploadError) {
+				return sendErrorResponse(res, 400, error.message);
+			}
+			return next(error);
+		}
 
-		// Open the GridFS destination stream
-		const uploadStream = botImagesBucket.openUploadStream(req.file.originalname, {
-			contentType: req.file.mimetype
+		const uploadStream = botImagesBucket.openUploadStream(image.filename, {
+			contentType: image.mimeType
 		});
 
-		// Pipe the data - connects the Readable Stream to a Writeable Stream, which is used to write data into the bot collection
-		readablePhotoStream.pipe(uploadStream);
+		try {
+			await pipeline(Readable.from([image.buffer]), uploadStream);
+		} catch (error) {
+			console.error('GridFS image upload failed:', error);
+			return sendErrorResponse(res, 500, 'Failed to upload image.');
+		}
 
-		// Handle error events
-		uploadStream.on('error', (error) => {
-			console.error('GridFS Upload Error:', error);
-			return sendErrorResponse(res, 500, 'Failed to upload image.', error);
-		});
-
-		uploadStream.on('finish', () => {
-			const fileId = uploadStream.id; 
-			const filename = uploadStream.filename;
-			
-			// Return the ID of the image on success
-			res.status(201).json({
-				message: 'Image successfully uploaded and staged.',
-				fileId: fileId,
-				filename: filename
-			});
+		return res.status(201).json({
+			message: 'Image successfully uploaded and staged.',
+			fileId: uploadStream.id,
+			filename: uploadStream.filename
 		});
 	});
 
@@ -890,11 +1030,14 @@ connectToMongodb().then(() => {
 			
 			const downloadStream = bucket.openDownloadStream(new ObjectId(req.params.id));
 
-			if (files.length > 0 && files[0].contentType) {
-				res.set('Content-Type', files[0].contentType); // Use stored content type
-			} else {
-				res.set('Content-Type', 'image/*'); // Generic image type
-			}
+			const contentTypes = new Map([
+				['image/png', 'image/png'],
+				['image/jpeg', 'image/jpeg'],
+				['image/jpg', 'image/jpeg'],
+				['image/webp', 'image/webp']
+			]);
+			res.set('Content-Type', contentTypes.get(files[0].contentType) || 'application/octet-stream');
+			res.set('X-Content-Type-Options', 'nosniff');
 
 			res.set('Cache-Control', 'public, max-age=86400');
 

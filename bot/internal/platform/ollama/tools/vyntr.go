@@ -1,10 +1,12 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/shared"
@@ -34,36 +36,41 @@ func GetVyntrSearchTool() openai.ChatCompletionToolParam {
 }
 
 func VyntrSearch(apiKey string, query string) (string, error) {
-	fmt.Println("Query:", query)
+	client := &http.Client{Timeout: 10 * time.Second}
+	return vyntrSearchWithClient(apiKey, query, client)
+}
 
-	urlToFetch := "https://vyntr.com/api/v1/search?q=" + url.QueryEscape(query)
-
-	req, err := http.NewRequest("GET", urlToFetch, nil)
+func vyntrSearchWithClient(apiKey string, query string, client *http.Client) (string, error) {
+	searchURL, err := url.Parse("https://vyntr.com/api/v1/search")
 	if err != nil {
-		fmt.Println("Error while creating new request:", err)
-		return "", fmt.Errorf("failed to creqte request: %v", err)
+		return "", errors.New("failed to create search request")
+	}
+	queryValues := searchURL.Query()
+	queryValues.Set("q", query)
+	searchURL.RawQuery = queryValues.Encode()
+
+	req, err := http.NewRequest("GET", searchURL.String(), nil)
+	if err != nil {
+		return "", errors.New("failed to create search request")
 	}
 
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 
-	client := &http.Client{}
 	resp, err := client.Do(req)
-
 	if err != nil {
-		fmt.Println("Error while fetching Vyntr API search results:", err)
-		return "", fmt.Errorf("failed to fetch search results: %v", err)
+		return "", errors.New("search provider request failed")
 	}
 
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		fmt.Println("Error while fetching searching with Vyntr:", string(body))
-		return "", fmt.Errorf("failed to search with vyntr: %v", string(body))
+		return "", fmt.Errorf("search provider returned status %d", resp.StatusCode)
 	}
 
-	body, _ := io.ReadAll(resp.Body)
-	fmt.Println(string(body))
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", errors.New("failed to read search provider response")
+	}
 
 	return string(body), nil
 }

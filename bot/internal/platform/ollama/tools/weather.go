@@ -1,9 +1,12 @@
 package tools
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"time"
 
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/shared"
@@ -33,31 +36,33 @@ func GetWeatherTool() openai.ChatCompletionToolParam {
 }
 
 func GetWeather(apiKey string, location string) (string, error) {
-	fmt.Println("Location to fetch:", location)
+	client := &http.Client{Timeout: 10 * time.Second}
+	return getWeatherWithClient(apiKey, location, client)
+}
 
-	urlToFetch := "https://api.openweathermap.org/data/2.5/weather?q=" + location + "&appid=" + apiKey
-
-	resp, err := http.Get(urlToFetch)
-
+func getWeatherWithClient(apiKey string, location string, client *http.Client) (string, error) {
+	weatherURL, err := url.Parse("https://api.openweathermap.org/data/2.5/weather")
 	if err != nil {
-		return "", fmt.Errorf("error fetching weather: %v", err)
+		return "", errors.New("failed to create weather request")
 	}
+	query := weatherURL.Query()
+	query.Set("q", location)
+	query.Set("appid", apiKey)
+	weatherURL.RawQuery = query.Encode()
 
+	resp, err := client.Get(weatherURL.String())
+	if err != nil {
+		return "", errors.New("weather provider request failed")
+	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		bodyString := string(bodyBytes)
-
-		fmt.Println("Fetch failed:", bodyString)
-
-		return "", fmt.Errorf("error fetching weather: %v", err)
+		return "", fmt.Errorf("weather provider returned status %d", resp.StatusCode)
 	}
 
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		fmt.Println("Error while reading body:", err)
-		return "", fmt.Errorf("failed to read body: %v", err)
+		return "", errors.New("failed to read weather provider response")
 	}
 
 	return string(bodyBytes), nil
